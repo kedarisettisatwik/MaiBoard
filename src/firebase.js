@@ -13,7 +13,7 @@ import {
   writeBatch,
   runTransaction,
   connectFirestoreEmulator,
-  getDocs, query, where, Timestamp,
+  getDocs, query, where, Timestamp, updateDoc,
 } from "firebase/firestore";
 import {
   getStorage,
@@ -25,7 +25,7 @@ import {
   connectStorageEmulator,
 } from "firebase/storage";
 import { boardBytes, publishSnapshot, uid, appendLiveRow } from "./model";
-import { computeWorkbook, recipientView } from './workbook.js';
+import { computeWorkbook, recipientLayout, layoutOnly, ownersFor, sheetPolicies, EVERYONE } from './workbook.js';
 import { sharingSettings, emailKey, baseBoard, mergeEntries, rowAudience, withAudit, AUDIT_BY, AUDIT_ON } from './collaboration';
 export const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -196,29 +196,84 @@ export async function publishProject(userId, projectId, board, existingId) {
   await batch.commit();
   return id;
 }
-// Team dashboards publish one snapshot per invited email (rows, formulas and reports already
-// worked out for that person). Firestore only lets each signed-in email read its own snapshot.
-export async function publishWorkbook(userId, projectId, workbook, existingId) {
-  const project = await getDoc(projectRef(userId, projectId)), sharing = sharingSettings(project.data().sharing);
+// ---------- Team dashboards ----------
+// The project document holds the layout; each sheet's rows are records under sheets/{sheetId}/rows,
+// so people with a write role can add and edit them live. The security rules decide who reads what.
+const rowsRef = (owner, pid, sheetId) => collection(projectRef(owner, pid), 'sheets', sheetId, 'rows');
+const rowFromDoc = d => { const x = d.data({ serverTimestamps: 'estimate' }); return { id: d.id, values: x.values, pos: x.pos, owners: x.owners, by: x.by, byEmail: x.byEmail, at: x.at?.toDate?.().toISOString() || '' }; };
+const me = () => ({ email: emailKey(auth.currentUser.email), name: auth.currentUser.displayName || emailKey(auth.currentUser.email).split('@')[0] });
+// Loads every row (owner and admins only) into the sheets; returns what was loaded so saves send only changes.
+export async function loadWorkbookRows(owner, pid, wb) {
+  const loaded = new Map();
+  const sheets = await Promise.all(wb.sheets.map(async s => {
+    if (s.rows?.length && !s.meta?.some(m => m?.id)) return s; // upgraded from v1: rows still inline, not stored yet
+    const rows = (await getDocs(rowsRef(owner, pid, s.id))).docs.map(rowFromDoc).sort((a, b) => a.pos - b.pos);
+    rows.forEach(r => loaded.set(`${s.id}/${r.id}`, JSON.stringify([r.values, r.pos, r.owners])));
+    return { ...s, rows: rows.map(r => s.columns.map((_, i) => String(r.values[i] ?? ''))), meta: rows.map(({ id, by, byEmail, at }) => ({ id, by, byEmail, at })) };
+  }));
+  return { wb: { ...wb, sheets }, loaded };
+}
+export async function saveWorkbook(owner, pid, wb, sessionId, loaded) {
+  await saveProject(owner, pid, layoutOnly(wb), sessionId);
+  const { email, name } = me(), ops = [], keep = new Set(), nextLoaded = new Map();
+  const sheets = wb.sheets.map(s => {
+    const meta = s.rows.map((values, pos) => {
+      const m = s.meta?.[pos], owners = ownersFor(s, values), sig = JSON.stringify([values, pos, owners]);
+      if (m?.id && loaded.has(`${s.id}/${m.id}`)) {
+        keep.add(`${s.id}/${m.id}`); nextLoaded.set(`${s.id}/${m.id}`, sig);
+        if (loaded.get(`${s.id}/${m.id}`) !== sig) ops.push(b => b.update(doc(rowsRef(owner, pid, s.id), m.id), { values, pos, owners, updatedAt: serverTimestamp(), updatedBy: email }));
+        return m;
+      }
+      const id = uid();
+      nextLoaded.set(`${s.id}/${id}`, sig);
+      ops.push(b => b.set(doc(rowsRef(owner, pid, s.id), id), { values, pos, owners, by: name, byEmail: email, at: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: email }));
+      return { id, by: name, byEmail: email, at: new Date().toISOString() };
+    });
+    return { ...s, meta };
+  });
+  for (const key of loaded.keys()) if (!keep.has(key)) { const [sid, rid] = key.split('/'); ops.push(b => b.delete(doc(rowsRef(owner, pid, sid), rid))); }
+  for (let i = 0; i < ops.length; i += 450) { const batch = writeBatch(db); ops.slice(i, i + 450).forEach(op => op(batch)); await batch.commit(); }
+  return { wb: { ...wb, sheets }, loaded: nextLoaded };
+}
+// Publishing sets who has which roles, which roles read and write each sheet, and one layout per person.
+export async function publishWorkbook(owner, pid, wb, existingId) {
+  const project = await getDoc(projectRef(owner, pid)), sharing = sharingSettings(project.data().sharing);
   if (sharing.audience !== 'emails') throw Error('Team dashboards can only be shared with specific emails.');
-  const me = emailKey(auth.currentUser.email), full = new Set([...sharing.editorEmails, me]);
-  const emails = [...new Set([...sharing.viewerEmails, ...sharing.editorEmails, me])].filter(Boolean);
-  if (!sharing.viewerEmails.length && !sharing.editorEmails.length) throw Error('Add people under Share before publishing.');
-  const computed = computeWorkbook(workbook), id = existingId || uid(), generation = uid();
+  if (!wb.people.length) throw Error('Add people before publishing.');
+  const mine = emailKey(auth.currentUser.email), admins = new Set([mine, ...wb.people.filter(p => p.admin).map(p => p.email)]);
+  const computed = computeWorkbook(wb), id = existingId || uid(), generation = uid();
+  const emails = [...new Set([...wb.people.map(p => p.email), mine])];
   const variants = emails.map(email => {
-    const boardJson = JSON.stringify(recipientView(workbook, email, { full: full.has(email), computed }));
-    if (new TextEncoder().encode(boardJson).length > 800000) throw Error(`The view for ${email} is larger than 800 KB. Hide columns or split the data.`);
+    const boardJson = JSON.stringify(recipientLayout(wb, email, { full: admins.has(email), computed }));
+    if (new TextEncoder().encode(boardJson).length > 800000) throw Error(`The page for ${email} is larger than 800 KB.`);
     return { email, boardJson };
   });
-  // Write the new generation first, then switch the pointer, so a failed publish leaves the old one live.
-  for (let i = 0; i < variants.length; i += 10)
-    await Promise.all(variants.slice(i, i + 10).map(v => setDoc(doc(db, 'publications', id, 'generations', generation, 'recipients', encodeURIComponent(v.email)), { ownerUid: userId, projectId, email: v.email, generation, boardJson: v.boardJson })));
+  const ops = [], policies = sheetPolicies(wb);
+  const [oldMembers, oldPolicies] = await Promise.all(['members', 'sheetPolicies'].map(c => getDocs(collection(projectRef(owner, pid), c))));
+  for (const p of wb.people) ops.push(b => b.set(doc(projectRef(owner, pid), 'members', p.email), { name: p.name, roles: [EVERYONE, ...p.roles] }));
+  for (const d of oldMembers.docs) if (!wb.people.some(p => p.email === d.id)) ops.push(b => b.delete(d.ref));
+  for (const [sid, p] of Object.entries(policies)) ops.push(b => b.set(doc(projectRef(owner, pid), 'sheetPolicies', sid), p));
+  for (const d of oldPolicies.docs) if (!policies[d.id]) ops.push(b => b.delete(d.ref));
+  for (const v of variants) ops.push(b => b.set(doc(db, 'publications', id, 'generations', generation, 'recipients', encodeURIComponent(v.email)), { ownerUid: owner, projectId: pid, email: v.email, generation, boardJson: v.boardJson }));
+  for (let i = 0; i < ops.length; i += 20) { const batch = writeBatch(db); ops.slice(i, i + 20).forEach(op => op(batch)); await batch.commit(); }
+  // Switch the pointer last, so a failed publish leaves the previous version live.
   const batch = writeBatch(db);
-  batch.set(doc(db, 'publications', id), { ownerUid: userId, projectId, name: workbook.name, boardJson: JSON.stringify({ kind: 'workbook', version: 1, name: workbook.name, blocks: [], sheets: [], page: [] }), publishedAt: serverTimestamp(), sharing, generation, schemaVersion: 2, recipientMode: true });
-  for (const email of new Set([...sharing.viewerEmails, ...sharing.editorEmails])) batch.set(doc(db, 'projectInvites', `${userId}_${projectId}_${encodeURIComponent(email)}`), { ownerUid: userId, projectId, email, name: workbook.name, role: sharing.editorEmails.includes(email) ? 'editor' : 'viewer', publicationId: id });
-  batch.update(projectRef(userId, projectId), { publicationId: id });
+  batch.set(doc(db, 'publications', id), { ownerUid: owner, projectId: pid, name: wb.name, boardJson: JSON.stringify({ kind: 'workbook', version: 2, name: wb.name, blocks: [], tabs: [], sheets: [] }), publishedAt: serverTimestamp(), sharing, generation, schemaVersion: 2, recipientMode: true });
+  for (const email of new Set([...sharing.viewerEmails, ...sharing.editorEmails])) batch.set(doc(db, 'projectInvites', `${owner}_${pid}_${encodeURIComponent(email)}`), { ownerUid: owner, projectId: pid, email, name: wb.name, role: sharing.editorEmails.includes(email) ? 'editor' : 'viewer', publicationId: id });
+  batch.update(projectRef(owner, pid), { publicationId: id });
   await batch.commit();
-  return { id, recipients: emails.filter(e => e !== me) };
+  return { id, recipients: emails.filter(e => e !== mine) };
+}
+// Live rows for one sheet, filtered the same way the rules filter them.
+export function watchRows(owner, pid, sheet, full, next, error) {
+  const base = rowsRef(owner, pid, sheet.id);
+  const q = full ? base : query(base, where('owners', 'array-contains', sheet.access?.identityColumnId ? me().email : '*'));
+  return onSnapshot(q, s => next(s.docs.map(rowFromDoc)), error);
+}
+export async function saveRow(owner, pid, sheet, row, values, pos) {
+  const { email, name } = me(), owners = ownersFor(sheet, values);
+  if (row) return updateDoc(doc(rowsRef(owner, pid, sheet.id), row.id), { values, pos: row.pos, owners, updatedAt: serverTimestamp(), updatedBy: email });
+  return setDoc(doc(rowsRef(owner, pid, sheet.id), uid()), { values, pos, owners, by: name, byEmail: email, at: serverTimestamp(), updatedAt: serverTimestamp(), updatedBy: email });
 }
 export async function unpublishProject(userId, projectId, id) {
   const project=await getDoc(projectRef(userId,projectId)),sharing=sharingSettings(project.data().sharing);

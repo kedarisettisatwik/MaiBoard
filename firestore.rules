@@ -50,6 +50,38 @@ service cloud.firestore {
         allow list: if editor(uid,id);
         allow write: if holdsLease(uid,id);
       }
+      // Team dashboards. members/{email}: that person's roles. sheetPolicies/{sheetId}: which roles read
+      // or write a sheet's rows. Both are written by the owner or an admin while publishing.
+      match /members/{member} {
+        allow get: if editor(uid,id) || (emailAccount() && member == email());
+        allow list: if editor(uid,id);
+        allow create, update: if holdsLease(uid,id) && request.resource.data.keys().hasOnly(['name','roles']) && request.resource.data.name is string && request.resource.data.name.size() <= 100 && request.resource.data.roles is list && request.resource.data.roles.size() <= 21;
+        allow delete: if holdsLease(uid,id);
+      }
+      match /sheetPolicies/{sheetId} {
+        allow get: if editor(uid,id) || (emailAccount() && exists(/databases/$(database)/documents/users/$(uid)/projects/$(id)/members/$(email())));
+        allow list: if editor(uid,id);
+        allow create, update: if holdsLease(uid,id) && request.resource.data.keys().hasOnly(['readRoles','writeRoles','personal','identityIndex','managerIndex']) && request.resource.data.readRoles is list && request.resource.data.writeRoles is list && request.resource.data.personal is bool && request.resource.data.identityIndex is int && request.resource.data.managerIndex is int;
+        allow delete: if holdsLease(uid,id);
+      }
+      // Live rows. Owner and admins (editors) manage every row. Others need a role from the sheet
+      // policy; on personal sheets they only read and write rows that name their email.
+      match /sheets/{sheetId}/rows/{rowId} {
+        function pol() { return get(/databases/$(database)/documents/users/$(uid)/projects/$(id)/sheetPolicies/$(sheetId)).data; }
+        function member() { return emailAccount() && exists(/databases/$(database)/documents/users/$(uid)/projects/$(id)/members/$(email())) && exists(/databases/$(database)/documents/users/$(uid)/projects/$(id)/sheetPolicies/$(sheetId)); }
+        function myRoles() { return get(/databases/$(database)/documents/users/$(uid)/projects/$(id)/members/$(email())).data.roles; }
+        function reader() { return member() && myRoles().hasAny(pol().readRoles); }
+        function writer() { return member() && myRoles().hasAny(pol().writeRoles); }
+        function sees(d) { return '*' in d.owners || email() in d.owners; }
+        function named(d, p) { return d.values[p.identityIndex] is string && (d.values[p.identityIndex].trim().lower() == email() || (p.managerIndex >= 0 && d.values[p.managerIndex] is string && d.values[p.managerIndex].lower().split('[,;\\s]+').hasAny([email()]))); }
+        function mine(d) { let p = pol(); return p.personal ? (email() in d.owners && !('*' in d.owners) && named(d, p)) : d.owners == ['*']; }
+        function shape(d) { return d.keys().hasOnly(['values','pos','owners','by','byEmail','at','updatedAt','updatedBy']) && d.values is list && d.values.size() <= 200 && d.pos is number && d.owners is list && d.owners.size() <= 20 && d.by is string && d.by.size() <= 100 && d.byEmail is string && d.at is timestamp && d.updatedAt == request.time && d.updatedBy == email(); }
+        allow read: if editor(uid,id) || (reader() && sees(resource.data));
+        // Added by / Added on are set once, by the person adding the row, at server time.
+        allow create: if shape(request.resource.data) && request.resource.data.at == request.time && request.resource.data.byEmail == email() && (editor(uid,id) || (writer() && mine(request.resource.data)));
+        allow update: if shape(request.resource.data) && request.resource.data.at == resource.data.at && request.resource.data.by == resource.data.by && request.resource.data.byEmail == resource.data.byEmail && (editor(uid,id) || (writer() && sees(resource.data) && mine(request.resource.data)));
+        allow delete: if editor(uid,id);
+      }
       match /entries/{entryId} {
         function policy() { return get(/databases/$(database)/documents/users/$(uid)/projects/$(id)/policies/$(request.resource.data.tableId)).data; }
         function pub(data) { return get(/databases/$(database)/documents/publications/$(project(uid,id).publicationId)).data; }

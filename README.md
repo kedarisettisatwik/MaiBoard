@@ -4,24 +4,34 @@ Source repository: [kedarisettisatwik/MaiBoard](https://github.com/kedarisettisa
 
 ## Team dashboards (new default)
 
-New projects are **team dashboards**: upload CSV or Excel files, and each person sees only their own rows.
+New projects are **team dashboards**: a list of people with roles, pages of blocks, and data sheets whose rows people can add and edit live.
 
-- **Sheets.** Upload several `.csv`, `.tsv` or `.xlsx` files at once. Each file, and each visible Excel tab, becomes a sheet tab. Row 1 is the header, data starts at row 2, and columns are lettered A, B, C… like Excel.
-- **Re-upload to refresh.** Upload a newer file to an existing sheet. Columns are matched by header, so formulas, formats, colour rules and access settings are kept. You see a summary (new, changed and removed rows, matched by the first column) before applying it.
-- **Formulas.** Type `=` in any cell (`=SUM(E2:E20)`, `=IF(F2>=E2,"Hit","Miss")`, `=VLOOKUP(A2,Rates!A:B,2,FALSE)`, cross-sheet `Sheet!A1`). A **calculated column** holds one formula written for row 2 (for example `=F2/E2`) that fills down every row and survives re-uploads. Excel fill-down formulas are detected on import. Engine: [fast-formula-parser](https://github.com/LesterLyu/fast-formula-parser) (MIT). Dates are kept as text (`YYYY-MM-DD`), so Excel date arithmetic is limited.
-- **Formatting.** Each column can be Automatic, Text, Number, Currency (INR, USD, EUR…), Percent or Date, with decimal places and colour rules (first matching rule wins).
-- **Who sees what** (per sheet). *Identity column*: rows are shown to the email in that column. *Manager column*: emails here also see the row, so a lead sees their team (several emails allowed, separated by commas). *Hidden columns* and *hidden sheets* are removed from team members’ data before publishing. Rows without a valid email are visible only to the owner and editors. A sheet with no identity column is shown in full to everyone invited.
-- **Dashboard tab.** Text blocks and reports (number card, bar, pie, summary table; count/sum/average/min/max/distinct; optional group by). Each report uses either the viewer’s own rows or the whole team’s rows. Whole-team reports publish totals across all rows to everyone, so use them deliberately.
-- **Preview as…** Pick any email (invited or found in your sheets) to see exactly what that person will get. It uses the same code as publishing.
-- **Sharing is email-only.** There is no public link. *Share* lists viewers and editors (80 maximum) and can add everyone found in identity/manager columns. Editors see every row.
-- **Publish** works out formulas and reports, then writes one snapshot per invited email (`publications/{id}/generations/{gen}/recipients/{email}`). The existing Firestore rules let each signed-in email read only its own snapshot. Republish after changing data or sharing. After publishing, *Email the team* opens your mail app with everyone in BCC, or *Copy message* copies the text.
-- **Templates:** Sales targets & incentives, Ticket tracker, Attendance & leave.
-- **Limits:** the whole dashboard is saved in one project document (about 800 KB), and each person’s published view is also capped at 800 KB.
+**People and roles.** When creating a dashboard (and later under *People*) the admin lists each person's name, email and comma-separated roles, and ticks *Admin* for co-admins. Import a CSV or Excel file with Name, Email, Roles and Admin columns to add many at once. Everyone also has the role `everyone`. Only listed emails can open the dashboard, after signing in. Admins see and edit everything.
 
-Existing canvas projects still open in the original canvas editor. New projects can only be team dashboards.
+**Pages and blocks.** *Pages* holds tabs the admin creates. Each tab has blocks: **section** (holds other blocks, nests), **text**, **table**, **report**, **image**. The **Layers** panel on the left shows tabs, sections and blocks as a tree: drag to reorder, or drop on a section to move a block inside it. Clicking a block opens its **properties panel** on the right:
+- **Access**: *Who can see this* (roles) and, for tables, *Who can add and edit rows*. A block inside a section needs a role allowed by both. A page shows only if the person can see at least one block on it.
+- **Style**: background, text, border and chart colours, border width, corner radius, padding, font size, alignment and shadow. Text blocks also have text colour, highlight and size in their toolbar.
+- **Arrange**: move up or down, move to another page or section, duplicate, delete.
 
-Email verification is intentionally off (owner’s decision). Because access is matched on the sign-in email, anyone who can create an account with someone else’s address could see that person’s rows.
+**Tables.** A table block shows an uploaded sheet or a blank table defined under *Data*, as a table or a list (title, line under it, value on the right). People with a write role get a **New** button that opens a form, and can click a row to edit it. Every row records **Added by** (name) and **Added on** (server time); both show as columns and cannot be edited. Columns can show a value, a value with a bar, or a pill coloured by colour rules.
 
+**Reports.** Number card (with an optional target), gauge, bar, pie or summary table; count, sum, average, minimum, maximum or distinct values; group by any column including *Added by*; limit to rows added today, in the last 7 or 30 days, this month or between dates. *Rows added per person* is a ready-made report. Reports use the rows the viewer can see, or the whole team's rows (worked out at publish time, so the total is shown without sending the rows).
+
+**Data.** Upload several CSV, TSV or Excel files; each file and each Excel tab becomes a sheet. *Re-upload* refreshes a sheet, keeping formulas, formats, access settings and who added each matched row. The grid works like Excel: `=` formulas, cross-sheet references (`Targets!E2:E50`), calculated columns that fill down, number, currency, percent, date and date-time formats, colour rules. *Rows each person sees* sets an identity (email) column and an optional manager column, so each person sees only rows with their email and a lead sees their team.
+
+**Formulas in text.** Write `{{=SUM(Targets!F2:F500)}}` in a text block, optionally with `| currency`, `| percent`, `| number` or `| date`. Each viewer's numbers come from the rows they can see.
+
+**Formula guide.** `#/formulas` lists every working function (314) by category, with plain explanations and live examples. fast-formula-parser leaves some common functions unimplemented; `src/formulaExtras.js` adds MIN, MAX, MEDIAN, LARGE, SMALL, RANK, STDEV, VAR, MODE, PERCENTILE, QUARTILE, COUNTA, COUNTBLANK, COUNTIFS, SUMIFS, AVERAGEIFS, MAXIFS, MINIFS, UPPER, VALUE, SUBSTITUTE, TEXTJOIN, CHOOSE, SWITCH, MATCH, XLOOKUP, and fixes SEARCH and TRIM.
+
+**Preview as** shows exactly what one person gets: their pages, blocks and rows.
+
+**Save and Publish.** *Save* stores the layout in the project document and each sheet's rows as records under `users/{owner}/projects/{id}/sheets/{sheetId}/rows`; rows are live for people as soon as they are saved. *Publish* writes each person's roles (`members/{email}`), each sheet's access (`sheetPolicies/{sheetId}`: which roles read and write it) and one layout per person, then offers to email the team. Republish after changing pages, roles or people.
+
+**Security rules (deploy them):** `firebase deploy --only firestore:rules`. Owners and admins read and write every row. Others read a row only with a role from the sheet's read roles, and on personal sheets only rows naming their email. Writers create and edit rows only with a write role, only rows they can see, and on personal sheets only rows whose identity or manager column holds their email. *Added by* email and *Added on* are fixed at creation by the rules. Only admins delete rows.
+
+**Limits.** Layout up to 800 KB; up to 80 people; up to 200 columns per row. Table *Columns shown* is display only: anyone who can read a sheet can download all its columns, so keep private columns in a separate sheet with narrower roles. Email verification is off by the owner's choice, so someone who signs up with a colleague's email could see that colleague's rows.
+
+Existing canvas projects still open in the original canvas editor. Version 1 dashboards upgrade automatically when opened; save and republish them once.
 
 ## Expanded editor
 

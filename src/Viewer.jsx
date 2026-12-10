@@ -4,7 +4,7 @@ import {useUnsavedChanges,useProjectCamera} from './WorkspaceControls';
 import {cameraForView,readProjectZoom} from './camera';
 import {updateLiveTable} from './liveData';
 import {appendLiveRow} from './model';
-import WorkbookView from './WorkbookView';
+import { LiveDashboard } from './WorkbookView';
 import { isWorkbook } from './workbook.js';
 import React, { useEffect, useRef, useState } from "react";
 import { loadViewerProgress,saveViewerProgress,loadSavedAdditions,saveSavedAdditions,toggleTeamBoolean, getPublication, loadProject, saveProject, bookmarkPublication, addTeamRow, deleteTeamRow } from "./firebase";
@@ -84,7 +84,7 @@ export default function Viewer({ id, live=false, personal=false, user, onSignIn,
         z,
       };
     });
-  if (workbook) return <WorkbookView view={workbook} header={<nav className="app-nav"><Logo onClick={() => (location.hash = "/")} /><span className="nav-divider" /><strong>{workbook.name}</strong><span className="viewer-readonly"><Icon name="Lock" size={15} /> {workbook.full ? 'Private · all rows (editor)' : 'Private · only your rows'}</span>{publishedAt && <span className="wb-muted">Updated {publishedAt.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>}</nav>} />;
+  if (workbook) return <LiveDashboard publication={publication} layout={workbook} user={user} header={<nav className="app-nav"><Logo onClick={() => (location.hash = "/")} /><span className="nav-divider" /><strong>{workbook.name}</strong><span className="viewer-readonly"><Icon name="Lock" size={15} /> {workbook.full ? 'Admin view, every row' : 'Private to you'}</span>{publishedAt && <span className="wb-muted">Updated {publishedAt.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>}</nav>} />;
   return (
     <div className="viewer">
       <nav className="app-nav">

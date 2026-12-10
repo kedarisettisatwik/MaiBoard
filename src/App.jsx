@@ -24,13 +24,15 @@ import {createSample} from "./templates";
 import './compactCards.css';
 import './collaboration.css';
 import {NewProjectModal,EditorSession} from './Sharing';
+import { NewDashboardModal } from './People';
 import { blankWorkbook, isWorkbook } from './workbook.js';
 import { workbookTemplates, createWorkbookTemplate } from './workbookTemplates.js';
 import './workbook.css';
 export const openProjectTab=path=>window.open(`${location.origin}${location.pathname}#${path}`,'_blank','noopener,noreferrer');
 const Editor = lazy(() => import("./Editor")),
   Viewer = lazy(() => import("./Viewer")),
-  ProjectSwitch = lazy(() => import("./WorkbookEditor").then(m => ({ default: m.ProjectSwitch })));
+  ProjectSwitch = lazy(() => import("./WorkbookEditor").then(m => ({ default: m.ProjectSwitch }))),
+  FormulaGuide = lazy(() => import("./FormulaGuide"));
 export const navigate = (path) => {
   location.hash = path;
 };
@@ -82,6 +84,8 @@ export default function App() {
       <Suspense fallback={<Spinner />}>
         {savedLiveId ? (!authReady?<Spinner/>:user?<Viewer key={'saved-live-'+savedLiveId} personal live id={savedLiveId} user={user}/>:<div className="load-error"><Logo/><h1>Sign in to open your Live view</h1><button className="btn primary" onClick={()=>setAuthMode('signin')}>Sign in</button></div>) : savedEditId ? (!authReady?<Spinner/>:user?<Editor key={'saved-'+savedEditId} personal id={savedEditId} ownerUid={user.uid} user={user} notify={notify} onExit={()=>navigate('/')} onLogout={logout}/>:<div className="load-error"><Logo/><h1>Sign in to edit your additions</h1><button className="btn primary" onClick={()=>setAuthMode('signin')}>Sign in</button></div>) : liveId ? (!authReady ? <Spinner/> : user ? <EditorSession key={`${liveId.includes('/')?liveId.split('/')[0]:user.uid}/${liveId.split('/').at(-1)}`} ownerUid={liveId.includes('/')?liveId.split('/')[0]:user.uid} id={liveId.split('/').at(-1)} user={user} onExit={()=>navigate('/')}>{sessionId=><Viewer id={liveId.split('/').at(-1)} ownerUid={liveId.includes('/')?liveId.split('/')[0]:user.uid} sessionId={sessionId} live user={user}/>}</EditorSession> : <div className="load-error"><Logo/><h1>Sign in to open Live mode</h1><p>Owners and invited editors can manage table data.</p><button className="btn primary" onClick={()=>setAuthMode('signin')}>Sign in</button></div>) : viewerId ? (
           <Viewer id={viewerId} user={user} onSignIn={()=>setAuthMode("signin")} />
+        ) : route === "/formulas" ? (
+          <FormulaGuide />
         ) : (route === "/demo" || route.startsWith("/sample/")) ? (
           <Editor
             demo
@@ -429,7 +433,8 @@ function Dashboard({ user, notify, onLogout }) {
           </span>
         </div>
       </div>
-      {creating&&<NewProjectModal board={creating} onClose={()=>setCreating(null)} onCreate={async(board,sharing)=>{const id=await createProject(user.uid,board,sharing);setCreating(null);openProjectTab('/project/'+id);notify('Project created. Open it from All projects if your browser blocked the new tab.');}}/>}
+      {creating&&isWorkbook(creating)&&<NewDashboardModal board={creating} onClose={()=>setCreating(null)} onCreate={async(board,sharing)=>{const id=await createProject(user.uid,board,sharing);setCreating(null);openProjectTab('/project/'+id);notify('Dashboard created. Open it from All projects if your browser blocked the new tab.');}}/>}
+      {creating&&!isWorkbook(creating)&&<NewProjectModal board={creating} onClose={()=>setCreating(null)} onCreate={async(board,sharing)=>{const id=await createProject(user.uid,board,sharing);setCreating(null);openProjectTab('/project/'+id);notify('Project created. Open it from All projects if your browser blocked the new tab.');}}/>}
       {deleting && (
         <Modal
           title="Delete this project?"
