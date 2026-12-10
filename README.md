@@ -2,6 +2,27 @@
 
 Source repository: [kedarisettisatwik/MaiBoard](https://github.com/kedarisettisatwik/MaiBoard).
 
+## Team dashboards (new default)
+
+New projects are **team dashboards**: upload CSV or Excel files, and each person sees only their own rows.
+
+- **Sheets.** Upload several `.csv`, `.tsv` or `.xlsx` files at once. Each file, and each visible Excel tab, becomes a sheet tab. Row 1 is the header, data starts at row 2, and columns are lettered A, B, C… like Excel.
+- **Re-upload to refresh.** Upload a newer file to an existing sheet. Columns are matched by header, so formulas, formats, colour rules and access settings are kept. You see a summary (new, changed and removed rows, matched by the first column) before applying it.
+- **Formulas.** Type `=` in any cell (`=SUM(E2:E20)`, `=IF(F2>=E2,"Hit","Miss")`, `=VLOOKUP(A2,Rates!A:B,2,FALSE)`, cross-sheet `Sheet!A1`). A **calculated column** holds one formula written for row 2 (for example `=F2/E2`) that fills down every row and survives re-uploads. Excel fill-down formulas are detected on import. Engine: [fast-formula-parser](https://github.com/LesterLyu/fast-formula-parser) (MIT). Dates are kept as text (`YYYY-MM-DD`), so Excel date arithmetic is limited.
+- **Formatting.** Each column can be Automatic, Text, Number, Currency (INR, USD, EUR…), Percent or Date, with decimal places and colour rules (first matching rule wins).
+- **Who sees what** (per sheet). *Identity column*: rows are shown to the email in that column. *Manager column*: emails here also see the row, so a lead sees their team (several emails allowed, separated by commas). *Hidden columns* and *hidden sheets* are removed from team members’ data before publishing. Rows without a valid email are visible only to the owner and editors. A sheet with no identity column is shown in full to everyone invited.
+- **Dashboard tab.** Text blocks and reports (number card, bar, pie, summary table; count/sum/average/min/max/distinct; optional group by). Each report uses either the viewer’s own rows or the whole team’s rows. Whole-team reports publish totals across all rows to everyone, so use them deliberately.
+- **Preview as…** Pick any email (invited or found in your sheets) to see exactly what that person will get. It uses the same code as publishing.
+- **Sharing is email-only.** There is no public link. *Share* lists viewers and editors (80 maximum) and can add everyone found in identity/manager columns. Editors see every row.
+- **Publish** works out formulas and reports, then writes one snapshot per invited email (`publications/{id}/generations/{gen}/recipients/{email}`). The existing Firestore rules let each signed-in email read only its own snapshot. Republish after changing data or sharing. After publishing, *Email the team* opens your mail app with everyone in BCC, or *Copy message* copies the text.
+- **Templates:** Sales targets & incentives, Ticket tracker, Attendance & leave.
+- **Limits:** the whole dashboard is saved in one project document (about 800 KB), and each person’s published view is also capped at 800 KB.
+
+Existing canvas projects still open in the original canvas editor. New projects can only be team dashboards.
+
+Email verification is intentionally off (owner’s decision). Because access is matched on the sign-in email, anyone who can create an account with someone else’s address could see that person’s rows.
+
+
 ## Expanded editor
 
 - Blue palette and a custom connected-block M logo, including an SVG browser icon.

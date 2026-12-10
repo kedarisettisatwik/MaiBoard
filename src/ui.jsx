@@ -66,6 +66,10 @@ import {
   Palette,
   Menu,
   Send,
+  Users,
+  ArrowUp,
+  ArrowDown,
+  Sigma,
 } from "lucide-react";
 const icons = {
   Pencil,
@@ -134,6 +138,10 @@ const icons = {
   Palette,
   Menu,
   Send,
+  Users,
+  ArrowUp,
+  ArrowDown,
+  Sigma,
 };
 export function Icon({ name, size = 18, ...props }) {
   const C = icons[name] || Square;

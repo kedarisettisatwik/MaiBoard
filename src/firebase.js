@@ -25,6 +25,7 @@ import {
   connectStorageEmulator,
 } from "firebase/storage";
 import { boardBytes, publishSnapshot, uid, appendLiveRow } from "./model";
+import { computeWorkbook, recipientView } from './workbook.js';
 import { sharingSettings, emailKey, baseBoard, mergeEntries, rowAudience, withAudit, AUDIT_BY, AUDIT_ON } from './collaboration';
 export const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -194,6 +195,30 @@ export async function publishProject(userId, projectId, board, existingId) {
   batch.update(projectRef(userId, projectId), { publicationId: id });
   await batch.commit();
   return id;
+}
+// Team dashboards publish one snapshot per invited email (rows, formulas and reports already
+// worked out for that person). Firestore only lets each signed-in email read its own snapshot.
+export async function publishWorkbook(userId, projectId, workbook, existingId) {
+  const project = await getDoc(projectRef(userId, projectId)), sharing = sharingSettings(project.data().sharing);
+  if (sharing.audience !== 'emails') throw Error('Team dashboards can only be shared with specific emails.');
+  const me = emailKey(auth.currentUser.email), full = new Set([...sharing.editorEmails, me]);
+  const emails = [...new Set([...sharing.viewerEmails, ...sharing.editorEmails, me])].filter(Boolean);
+  if (!sharing.viewerEmails.length && !sharing.editorEmails.length) throw Error('Add people under Share before publishing.');
+  const computed = computeWorkbook(workbook), id = existingId || uid(), generation = uid();
+  const variants = emails.map(email => {
+    const boardJson = JSON.stringify(recipientView(workbook, email, { full: full.has(email), computed }));
+    if (new TextEncoder().encode(boardJson).length > 800000) throw Error(`The view for ${email} is larger than 800 KB. Hide columns or split the data.`);
+    return { email, boardJson };
+  });
+  // Write the new generation first, then switch the pointer, so a failed publish leaves the old one live.
+  for (let i = 0; i < variants.length; i += 10)
+    await Promise.all(variants.slice(i, i + 10).map(v => setDoc(doc(db, 'publications', id, 'generations', generation, 'recipients', encodeURIComponent(v.email)), { ownerUid: userId, projectId, email: v.email, generation, boardJson: v.boardJson })));
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'publications', id), { ownerUid: userId, projectId, name: workbook.name, boardJson: JSON.stringify({ kind: 'workbook', version: 1, name: workbook.name, blocks: [], sheets: [], page: [] }), publishedAt: serverTimestamp(), sharing, generation, schemaVersion: 2, recipientMode: true });
+  for (const email of new Set([...sharing.viewerEmails, ...sharing.editorEmails])) batch.set(doc(db, 'projectInvites', `${userId}_${projectId}_${encodeURIComponent(email)}`), { ownerUid: userId, projectId, email, name: workbook.name, role: sharing.editorEmails.includes(email) ? 'editor' : 'viewer', publicationId: id });
+  batch.update(projectRef(userId, projectId), { publicationId: id });
+  await batch.commit();
+  return { id, recipients: emails.filter(e => e !== me) };
 }
 export async function unpublishProject(userId, projectId, id) {
   const project=await getDoc(projectRef(userId,projectId)),sharing=sharingSettings(project.data().sharing);

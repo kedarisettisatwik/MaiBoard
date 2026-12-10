@@ -20,13 +20,17 @@ import {
   Spinner,
 } from "./ui";
 import Landing from "./Landing";
-import {sampleProjects,createSample} from "./templates";
+import {createSample} from "./templates";
 import './compactCards.css';
 import './collaboration.css';
 import {NewProjectModal,EditorSession} from './Sharing';
+import { blankWorkbook, isWorkbook } from './workbook.js';
+import { workbookTemplates, createWorkbookTemplate } from './workbookTemplates.js';
+import './workbook.css';
 export const openProjectTab=path=>window.open(`${location.origin}${location.pathname}#${path}`,'_blank','noopener,noreferrer');
 const Editor = lazy(() => import("./Editor")),
-  Viewer = lazy(() => import("./Viewer"));
+  Viewer = lazy(() => import("./Viewer")),
+  ProjectSwitch = lazy(() => import("./WorkbookEditor").then(m => ({ default: m.ProjectSwitch })));
 export const navigate = (path) => {
   location.hash = path;
 };
@@ -91,7 +95,7 @@ export default function App() {
         ) : !authReady ? (
           <Spinner />
         ) : projectId && user ? (
-          <EditorSession key={`${projectId.includes('/')?projectId.split('/')[0]:user.uid}/${projectId.split('/').at(-1)}`} ownerUid={projectId.includes("/")?projectId.split("/")[0]:user.uid} id={projectId.split("/").at(-1)} user={user} onExit={()=>navigate("/")}>{sessionId=><Editor
+          <EditorSession key={`${projectId.includes('/')?projectId.split('/')[0]:user.uid}/${projectId.split('/').at(-1)}`} ownerUid={projectId.includes("/")?projectId.split("/")[0]:user.uid} id={projectId.split("/").at(-1)} user={user} onExit={()=>navigate("/")}>{sessionId=><ProjectSwitch Legacy={Editor}
             sessionId={sessionId} ownerUid={projectId.includes("/")?projectId.split("/")[0]:user.uid}
             key={`${user.uid}/${projectId}`}
             id={projectId.split("/").at(-1)}
@@ -308,7 +312,7 @@ function Dashboard({ user, notify, onLogout }) {
     );
   }, [user.uid, retry]);
   useEffect(()=>{const stops=[watchSaved(user.uid,setSaved,e=>notify(readableError(e)))];if(user.email)stops.push(watchShared(user.email,items=>{setShared(items.filter(p=>p.role==='editor'));setAdded(items);},e=>notify(readableError(e))));return()=>stops.forEach(stop=>stop());},[user.uid,user.email]);
-  const make = () => setCreating(blankBoard('Untitled'));
+  const make = () => setCreating(blankWorkbook('Untitled dashboard'));
   const savedMap=new Map(saved.map(p=>[p.publicationId,{...p,bookmark:true}]));for(const invite of added){const key=invite.publicationId||invite.id;savedMap.set(key,{...invite,...savedMap.get(key),id:key,added:true});}const savedProjects=[...savedMap.values()];
   const sourceProjects=tab==='shared'?shared:tab==='saved'?savedProjects:projects;
   const filtered = sourceProjects.filter(p=>p.name.toLowerCase().includes(search.toLowerCase())),
@@ -331,23 +335,23 @@ function Dashboard({ user, notify, onLogout }) {
         <div className="dashboard-intro">
           <div>
             <span className="eyebrow">A LITTLE SPACE FOR BIG IDEAS</span>
-            <h1>Your projects.</h1>
-            <p>Everything you’re thinking about, brought together.</p>
+            <h1>Your team dashboards.</h1>
+            <p>Upload CSV or Excel sheets and share them privately. Everyone sees only their own rows.</p>
           </div>
           <button
             className="btn primary"
             disabled={busy} onClick={() => make()}
           >
-            <Icon name="Plus" size={18} /> New project
+            <Icon name="Plus" size={18} /> New dashboard
           </button>
         </div>
-        <section className="sample-gallery" aria-label="Sample projects">
-          <div className="sample-heading"><div><h2>Start with an example</h2><p>Explore a ready-made board, then save your own copy.</p></div><span>Sample projects</span></div>
-          <div className="sample-grid"><button className="sample-image-card blank-sample" disabled={busy} onClick={()=>make()}><Icon name="Plus" size={36}/><strong>Start with a blank canvas</strong></button>{sampleProjects.map(sample=><button className="sample-image-card" key={sample.id} aria-label={`Preview ${sample.name}`} onClick={()=>openProjectTab('/sample/'+sample.id)}><img src={import.meta.env.BASE_URL+'samples/'+sample.id+'.svg'} alt={sample.name}/></button>)}</div>
+        <section className="sample-gallery" aria-label="Templates">
+          <div className="sample-heading"><div><h2>Start from a template</h2><p>Sample data with formulas, access rules and reports. Replace it by re-uploading your own file.</p></div><span>Templates</span></div>
+          <div className="wb-template-grid"><button className="wb-template" disabled={busy} onClick={()=>make()}><strong><Icon name="Upload" size={18}/>Blank dashboard</strong><span>Upload your own CSV or Excel files.</span></button>{workbookTemplates.map(t=><button className="wb-template" key={t.id} onClick={()=>setCreating(createWorkbookTemplate(t.id))}><strong><Icon name={t.icon} size={18}/>{t.name}</strong><span>{t.text}</span></button>)}</div>
         </section>
         <div className="dashboard-filter">
           <div className="project-filter">
-            {[['all','All projects',projects.length],['shared','Shared',shared.length],['tables','Tables',''],['saved','Saved',savedProjects.length]].map(([value,label,count])=><button key={value} className={`btn ${tab===value?'primary':'subtle'}`} onClick={()=>setTab(value)}>{label} <span>{count}</span></button>)}
+            {[['all','All projects',projects.length],['shared','Shared',shared.length],['saved','Shared with me',savedProjects.length]].map(([value,label,count])=><button key={value} className={`btn ${tab===value?'primary':'subtle'}`} onClick={()=>setTab(value)}>{label} <span>{count}</span></button>)}
           </div>
           <label className="search-field">
             <Icon name="Search" size={17} />
@@ -394,7 +398,7 @@ function Dashboard({ user, notify, onLogout }) {
                     <button disabled={tab==='saved'&&!p.publicationId} onClick={() => openProjectTab(tab==='saved'?`/view/${p.publicationId}`:tab==='shared'?`/project/${p.ownerUid}/${p.projectId}`:`/project/${p.id}`)}>
                       <h3>{p.name}</h3>
                       <p>
-                        {tab==='saved'?(p.publicationId?'Published link':'Awaiting publication'):tab==='shared'?'Shared editor access':`${p.blockCount||0} blocks`} <span>·</span>{" "}
+                        {tab==='saved'?(p.publicationId?'Published link':'Awaiting publication'):tab==='shared'?'Shared editor access':(isWorkbook(board)?`${board.sheets.length} ${board.sheets.length===1?'sheet':'sheets'}`:`${p.blockCount||0} blocks`)} <span>·</span>{" "}
                         {(p.updatedAt||p.savedAt)?.toDate?.().toLocaleDateString(undefined, {
                           month: "short",
                           day: "numeric",
@@ -471,6 +475,7 @@ function Dashboard({ user, notify, onLogout }) {
   );
 }
 export function MiniBoard({ board }) {
+  if (isWorkbook(board)) return <div className="mini-board"><div className="mini-sheets">{board.sheets.slice(0, 4).map(s => <span key={s.id}><Icon name="FileSpreadsheet" size={13} />{s.name}</span>)}{!board.sheets.length && <span><Icon name="Upload" size={13} />No sheets yet</span>}</div></div>;
   return (
     <div className="mini-board">
       {board.blocks.slice(0, 6).map((b, i) => (

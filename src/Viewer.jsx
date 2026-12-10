@@ -4,6 +4,8 @@ import {useUnsavedChanges,useProjectCamera} from './WorkspaceControls';
 import {cameraForView,readProjectZoom} from './camera';
 import {updateLiveTable} from './liveData';
 import {appendLiveRow} from './model';
+import WorkbookView from './WorkbookView';
+import { isWorkbook } from './workbook.js';
 import React, { useEffect, useRef, useState } from "react";
 import { loadViewerProgress,saveViewerProgress,loadSavedAdditions,saveSavedAdditions,toggleTeamBoolean, getPublication, loadProject, saveProject, bookmarkPublication, addTeamRow, deleteTeamRow } from "./firebase";
 import { readableError, viewBlocks, projectViews, startingView, upgradeBoard } from "./model";
@@ -12,7 +14,7 @@ import {CellInput} from "./TableControls";
 import { PresentationTabs } from "./Views";
 import BoardStage, { blockHeight } from "./BoardStage";
 export default function Viewer({ id, live=false, personal=false, user, onSignIn, ownerUid=user?.uid, sessionId }) {
-  const [board, setBoard] = useState(null),
+  const [workbook, setWorkbook] = useState(null), [board, setBoard] = useState(null),
     [publication,setPublication]=useState(null),[progressStatus,setProgressStatus]=useState('saved'),[checkboxPending,setCheckboxPending]=useState(new Set()),
     [dirty,setDirty]=useState(false),[saving,setSaving]=useState(false),[leaveAction,setLeaveAction]=useState(null),[bookmarked,setBookmarked]=useState(false),
     [error, setError] = useState(""),
@@ -29,12 +31,14 @@ export default function Viewer({ id, live=false, personal=false, user, onSignIn,
   useUnsavedChanges(live&&dirty,action=>setLeaveAction(()=>action));
   useEffect(() => {
     let active = true;
-    setError("");setBoard(null);
+    setError("");setBoard(null);setWorkbook(null);
     const load=async()=>{
       let p;
       if(personal){const [publication,overlay]=await Promise.all([getPublication(id),loadSavedAdditions(id)]);personalSource.current=upgradeBoard(JSON.parse(publication.boardJson));p={...publication,boardJson:JSON.stringify(combineSavedBoard(personalSource.current,overlay))};}
       else p=live?await loadProject(ownerUid,id):await getPublication(id);
-      const loaded=upgradeBoard(JSON.parse(p.boardJson));let state={version:1,blocks:{}};
+      const parsed=JSON.parse(p.boardJson);
+      if(isWorkbook(parsed)){if(active){setPublication(p);setPublishedAt(p.publishedAt?.toDate?.());setWorkbook(parsed);}return;}
+      const loaded=upgradeBoard(parsed);let state={version:1,blocks:{}};
       if(!live||personal){const uid=user&&!user.isAnonymous?user.uid:null,cached=readCachedProgress(id,uid);if(uid){const cloud=await loadViewerProgress(id,uid);state=cached?.pending?cached.state:cloud;}else state=cached?.state||state;}
       if(!active)return;
       progressBase.current=loaded;progressRef.current=state;progressRevision.current=0;
@@ -80,6 +84,7 @@ export default function Viewer({ id, live=false, personal=false, user, onSignIn,
         z,
       };
     });
+  if (workbook) return <WorkbookView view={workbook} header={<nav className="app-nav"><Logo onClick={() => (location.hash = "/")} /><span className="nav-divider" /><strong>{workbook.name}</strong><span className="viewer-readonly"><Icon name="Lock" size={15} /> {workbook.full ? 'Private · all rows (editor)' : 'Private · only your rows'}</span>{publishedAt && <span className="wb-muted">Updated {publishedAt.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>}</nav>} />;
   return (
     <div className="viewer">
       <nav className="app-nav">
